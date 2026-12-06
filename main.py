@@ -349,9 +349,13 @@ class _LCG:
             k += 1
 
 
-def _choose_k(probs, samples=1500):
+def _choose_k(probs, samples=3000):
     """probs sorted descending; returns the list length 0..10 with the
-    highest Monte-Carlo expected DCG score."""
+    highest Monte-Carlo expected DCG score. 3000 draws: the list length
+    is an argmax over 11 noisy estimates, and doubling the original 1500
+    draws cuts the Monte-Carlo standard error by about 30%, so near-ties
+    between adjacent lengths resolve on signal rather than sampling
+    noise (the policy still costs well under 0.1 s per snapshot)."""
     pool = probs[:60]
     tail_lam = sum(probs[60:])
     rng = _LCG(88172645463325252)
@@ -392,11 +396,16 @@ def rank_snapshot(snap):
     scored = []
     for g, fv in zip(games, feats):
         if float(g.get('visits', 0)) < 25000:
-            scored.append((str(g['id']), _predict_proba(fv)))
-    scored.sort(key=lambda kv: (-kv[1], kv[0]))
-    probs = [p for _, p in scored]
+            scored.append((str(g['id']), _predict_proba(fv),
+                           float(g.get('visits', 0))))
+    # Probability ties (games whose feature vectors bin identically do
+    # tie exactly) break toward more visits already banked: at equal
+    # model probability that game has the least distance left to cover
+    # to 100k. Id stays as the final key, so the order is deterministic.
+    scored.sort(key=lambda kv: (-kv[1], -kv[2], kv[0]))
+    probs = [p for _, p, _v in scored]
     k = min(_choose_k(probs), len(scored))
-    return [gid for gid, _ in scored[:k]]
+    return [gid for gid, _p, _v in scored[:k]]
 
 
 def _process_file(in_path, out_path):
